@@ -1,0 +1,137 @@
+name: Native builds
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-version:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      unreleased: ${{ steps.detect.outputs.unreleased }}
+      version: ${{ steps.detect.outputs.version }}
+    steps:
+      - name: Check out full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check for an unpublished version
+        id: detect
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+          import xml.etree.ElementTree as ET
+
+          namespace = "{http://maven.apache.org/POM/4.0.0}"
+
+          def version_from(pom_bytes):
+              root = ET.fromstring(pom_bytes)
+              version = root.find(f"{namespace}version")
+              if version is None or not version.text:
+                  raise SystemExit("pom.xml is missing the project version")
+              return version.text.strip()
+
+          current_version = version_from(open("pom.xml", "rb").read())
+          tag_exists = subprocess.run(
+              ["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{current_version}"],
+              check=False,
+              stdout=subprocess.DEVNULL,
+              stderr=subprocess.DEVNULL,
+          ).returncode == 0
+          unreleased = not tag_exists
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"version={current_version}\n")
+              output.write(f"unreleased={str(unreleased).lower()}\n")
+          PY
+
+  package:
+    name: Package on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+          - os: macos-latest
+            platform: macos
+          - os: ubuntu-latest
+            platform: linux
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Build native installer
+        run: mvn --batch-mode --no-transfer-progress clean package -Pexport
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: musemix-${{ matrix.platform }}-${{ github.sha }}
+          path: target/installer/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish version release
+    needs: [check-version, package]
+    if: github.event_name == 'push' && needs.check-version.outputs.unreleased == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: musemix-release-${{ needs.check-version.outputs.version }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Check out tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Recheck release tag
+        id: tag
+        env:
+          VERSION: ${{ needs.check-version.outputs.version }}
+        run: |
+          if git rev-parse --verify --quiet "refs/tags/$VERSION" >/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download platform installers
+        if: steps.tag.outputs.exists != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: musemix-*-${{ github.sha }}
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        if: steps.tag.outputs.exists != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ needs.check-version.outputs.version }}
+          name: Musemix ${{ needs.check-version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          files: release-assets/*
+          fail_on_unmatched_files: true

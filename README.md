@@ -47,6 +47,16 @@ mvn clean javafx:run
 
 This will compile the application and launch it using the JavaFX Maven plugin.
 
+## Platform Installers
+
+GitHub Actions builds a native installer for each platform on pushes and pull requests to `main`:
+
+- Windows: `.exe`
+- macOS: `.dmg`
+- Linux: `.deb`
+
+Download build artifacts from the workflow run. On `main`, the workflow creates a GitHub Release with all three installers once for each Maven project version, using the version itself as the tag. Ordinary commits to an already released version do not create another release.
+
 ## Native Compilation with GraalVM
 
 This application can be compiled into a native executable using GraalVM and Gluon's GluonFX plugin.

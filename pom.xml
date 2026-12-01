@@ -12,10 +12,10 @@
     ║  * fxthemes library has `requires com.sun.jna` in its module-info            ║
     ║  * JNA is an AUTOMATIC MODULE (no module-info) => jlink refuses it           ║
     ║  * JavaFX Maven deps include empty "stub" JARs (no classifier) that are      ║
-    ║    also automatic modules, alongside platform-specific JARs (*-win.jar)      ║
+    ║    also automatic modules, alongside platform-specific JavaFX JARs           ║
     ║                                                                              ║
     ║  THE SOLUTION (hybrid classpath + module-path approach):                     ║
-    ║  1. Put JavaFX platform JARs (*-win.jar) on module-path for jlink            ║
+    ║  1. Put JavaFX platform JARs on module-path for jlink                        ║
     ║  2. Put everything else (app, fxthemes, JNA, ikonli, etc.) on input          ║
     ║     which becomes the classpath (ALL-UNNAMED module)                         ║
     ║  3. Use add-modules to include JavaFX in the runtime image                   ║
@@ -44,10 +44,10 @@
 
     <!--
         DEPENDENCIES NOTE:
-        * JavaFX deps (21.0.2) bring both stub JARs and platform-classified JARs (*-win.jar)
+        * JavaFX deps (21.0.2) bring both stub JARs and platform-classified JARs
         * fxthemes transitively depends on JNA (automatic module) which causes jlink issues
         * All deps here are "compile" scope, but we split them at package time:
-          * JavaFX *-win.jar => module-path (for jlink to resolve JavaFX modules)
+          * JavaFX platform JARs => module-path (for jlink to resolve JavaFX modules)
           * Everything else => input/classpath (runs as ALL-UNNAMED)
     -->
     <dependencies>
@@ -99,9 +99,9 @@
                           4. jpackage-maven-plugin creates native installer
 
         Result after package phase:
-          target/libs/        → Only JavaFX *-win.jar files (proper modules)
+          target/libs/        → JavaFX platform JARs (proper modules)
           target/input/       → App JAR + all other deps (classpath JARs)
-          target/installer/   → Native Windows installer (.exe)
+          target/installer/   → Native installer for the current host platform
         ═══════════════════════════════════════════════════════════════════════════
     -->
     <build>
@@ -168,14 +168,14 @@
                 ═══════════════════════════════════════════════════════════════════
                 WHY THIS EXISTS:
                 * Maven copies ALL JavaFX JARs: both stubs (javafx-fxml-21.0.2.jar)
-                  and platform JARs (javafx-fxml-21.0.2-win.jar)
+                  and platform JARs (for example, javafx-fxml-21.0.2-win.jar)
                 * The stub JARs are EMPTY and are automatic modules => breaks jlink
                 * JNA JARs are also automatic modules => can't be on module-path
-                * Solution: Delete stubs, keep only *-win.jar in libs/ for module-path,
+                * Solution: Delete stubs, keep platform-classified JARs in libs/ for module-path,
                   move everything else to input/ for classpath
 
                 RESULT:
-                  target/libs/  = javafx-*-win.jar only (4 files, proper modules)
+                  target/libs/  = JavaFX platform JARs (proper modules)
                   target/input/ = app.jar + fxthemes + JNA + ikonli + atlantafx
                 ═══════════════════════════════════════════════════════════════════
             -->
@@ -199,7 +199,7 @@
                                     STEP 1: Delete empty JavaFX stub JARs
                                     These are the non-classifier JARs (e.g., javafx-fxml-21.0.2.jar)
                                     They contain no code, just Maven metadata, and are automatic modules.
-                                    We keep *-win.jar which have the actual platform-specific code.
+                                    Keep platform-classified JARs containing the native code.
                                 -->
                                 <delete>
                                     <fileset dir="${project.build.directory}/libs">
@@ -207,7 +207,10 @@
                                         <include name="javafx-controls-*.jar"/>
                                         <include name="javafx-fxml-*.jar"/>
                                         <include name="javafx-graphics-*.jar"/>
-                                        <exclude name="*-win.jar"/>
+                                        <exclude name="javafx-base-*-*.jar"/>
+                                        <exclude name="javafx-controls-*-*.jar"/>
+                                        <exclude name="javafx-fxml-*-*.jar"/>
+                                        <exclude name="javafx-graphics-*-*.jar"/>
                                     </fileset>
                                 </delete>
 
@@ -222,7 +225,7 @@
                                 <move todir="${project.build.directory}/input">
                                     <fileset dir="${project.build.directory}/libs">
                                         <include name="*.jar"/>
-                                        <exclude name="javafx-*-win.jar"/>
+                                        <exclude name="javafx-*-*.jar"/>
                                     </fileset>
                                 </move>
 
@@ -284,7 +287,7 @@
 
                     <!--
                         MODULE-PATH: Directory containing proper module JARs
-                        Contains: ONLY javafx-*-win.jar files (4 JARs)
+                        Contains: host platform's JavaFX module JARs
                         jlink uses this to resolve add-modules and build the runtime.
                     -->
                     <modulePaths>
@@ -292,7 +295,6 @@
                     </modulePaths>
 
                     <destination>${project.build.directory}/installer</destination>
-                    <icon>${project.basedir}/src/main/resources/com/uniqueapps/musemix/logo.ico</icon>
 
                     <!--
                         ADD-MODULES: Modules to include in the jlink runtime image
@@ -329,13 +331,6 @@
                         <option>javafx.graphics/com.sun.javafx.tk.quantum=ALL-UNNAMED</option>
                     </javaOptions>
 
-                    <!-- Windows-specific installer options -->
-                    <winDirChooser>true</winDirChooser>
-                    <winMenu>true</winMenu>
-                    <winMenuGroup>Musemix</winMenuGroup>
-                    <winShortcut>true</winShortcut>
-                    <winShortcutPrompt>true</winShortcutPrompt>
-                    <winPerUserInstall>true</winPerUserInstall>
                 </configuration>
             </plugin>
             <plugin>
@@ -416,6 +411,75 @@
                                 </goals>
                             </execution>
                         </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <profile>
+            <id>package-windows</id>
+            <activation>
+                <os>
+                    <family>windows</family>
+                </os>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.panteleyev</groupId>
+                        <artifactId>jpackage-maven-plugin</artifactId>
+                        <version>1.6.5</version>
+                        <configuration>
+                            <type>EXE</type>
+                            <icon>${project.basedir}/src/main/resources/com/uniqueapps/musemix/logo.ico</icon>
+                            <winDirChooser>true</winDirChooser>
+                            <winMenu>true</winMenu>
+                            <winMenuGroup>Musemix</winMenuGroup>
+                            <winShortcut>true</winShortcut>
+                            <winShortcutPrompt>true</winShortcutPrompt>
+                            <winPerUserInstall>true</winPerUserInstall>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <profile>
+            <id>package-macos</id>
+            <activation>
+                <os>
+                    <family>mac</family>
+                </os>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.panteleyev</groupId>
+                        <artifactId>jpackage-maven-plugin</artifactId>
+                        <version>1.6.5</version>
+                        <configuration>
+                            <type>DMG</type>
+                            <macPackageIdentifier>com.uniqueapps.musemix</macPackageIdentifier>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <profile>
+            <id>package-linux</id>
+            <activation>
+                <os>
+                    <name>Linux</name>
+                </os>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.panteleyev</groupId>
+                        <artifactId>jpackage-maven-plugin</artifactId>
+                        <version>1.6.5</version>
+                        <configuration>
+                            <type>DEB</type>
+                            <icon>${project.basedir}/src/main/resources/com/uniqueapps/musemix/logo.png</icon>
+                        </configuration>
                     </plugin>
                 </plugins>
             </build>
