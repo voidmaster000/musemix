@@ -76,39 +76,46 @@ public class Player implements Runnable {
         }
     }
 
-    public static void playNoteOn(int instrumentIndex, int note) {
+    public static boolean playNoteOn(int instrumentIndex, int note) {
+        return playNoteOn(instrumentIndex, note, 100);
+    }
+
+    public static boolean playNoteOn(int instrumentIndex, int note, int velocity) {
+        int vel = Math.max(1, Math.min(127, velocity));
         if (instrumentIndex == InstrumentCellData.DRUM) {
-            MidiChannel drumChannel = channels[DRUM_CHANNEL];
-            drumChannel.noteOn(note, 100);
-            return;
+            channels[DRUM_CHANNEL].noteOn(note, vel);
+            return true;
         }
         synchronized (channelLock) {
             int key = (instrumentIndex << 8) | note;
-            if (activeNotes.containsKey(key)) return;
+            if (activeNotes.containsKey(key))
+                return false;
             int channelIndex = allocateChannel();
             MidiChannel channel = channels[channelIndex];
             setInstrument(channelIndex, channel, instrumentIndex);
-            channel.noteOn(note, 100);
+            channel.noteOn(note, vel);
             activeNotes.put(key, channelIndex);
+            return true;
         }
     }
 
     public static void playNoteOff(int instrumentIndex, int note) {
         if (instrumentIndex == InstrumentCellData.DRUM) {
-            MidiChannel drumChannel = channels[DRUM_CHANNEL];
-            drumChannel.noteOff(note);
+            channels[DRUM_CHANNEL].noteOff(note);
             return;
         }
         synchronized (channelLock) {
             int key = (instrumentIndex << 8) | note;
             Integer channelIndex = activeNotes.remove(key);
-            if (channelIndex != null) channels[channelIndex].noteOff(note);
+            if (channelIndex != null)
+                channels[channelIndex].noteOff(note);
         }
     }
 
     public static void playAllOff() {
         synchronized (channelLock) {
-            for (Integer channelIndex : activeNotes.values()) channels[channelIndex].allNotesOff();
+            for (Integer channelIndex : activeNotes.values())
+                channels[channelIndex].allNotesOff();
             activeNotes.clear();
         }
     }

@@ -126,7 +126,7 @@ public class NoteHeaderCell extends Label {
         super();
         setTextFill(Color.WHITE);
         setPadding(new Insets(3));
-        setText(NOTE_MAP.get(note));
+        setText(NOTE_MAP.getOrDefault(note, "MIDI " + note));
         setBorder(new Border(new BorderStroke(Color.GRAY, BorderStrokeStyle.SOLID, null, new BorderWidths(1))));
         setBackground(DEFAULT_BACKGROUND);
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
@@ -146,7 +146,7 @@ public class NoteHeaderCell extends Label {
 
     public void setNote(int note) {
         this.note = note;
-        setText(NOTE_MAP.get(note));
+        setText(NOTE_MAP.getOrDefault(note, "MIDI " + note));
     }
 
     public int getRow() {
@@ -159,7 +159,7 @@ public class NoteHeaderCell extends Label {
 
     public void highlightOn() {
         setEffect(BLOOM);
-        setBackground(NOTE_BACKGROUND_MAP.get((note - 21) % 7));
+        setBackground(NOTE_BACKGROUND_MAP.get(Math.floorMod(note - 21, 7)));
     }
 
     public void highlightOff() {

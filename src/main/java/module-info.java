@@ -1,8 +1,8 @@
 module com.uniqueapps.musemix {
     requires javafx.fxml;
-    requires javafx.graphics;
+    requires transitive javafx.graphics;
     requires javafx.controls;
-    requires java.desktop;
+    requires transitive java.desktop;
     requires java.xml.crypto;
     requires atlantafx.base;
     requires org.kordamp.ikonli.core;
@@ -11,5 +11,6 @@ module com.uniqueapps.musemix {
     requires com.pixelduke.fxthemes;
 
     opens com.uniqueapps.musemix to javafx.fxml;
+
     exports com.uniqueapps.musemix;
 }

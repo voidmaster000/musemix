@@ -33,9 +33,11 @@ import java.io.File;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.ResourceBundle;
 import java.util.concurrent.*;
@@ -115,8 +117,9 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
     private Instrument[] orchestra;
 
     // For composer function
-    private static final int[] DEFAULT_NOTES = {60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72};
-    private final ObservableList<Step> steps = FXCollections.observableArrayList(step -> new Observable[]{step.cellsProperty()});
+    private static final int[] DEFAULT_NOTES = { 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72 };
+    private final ObservableList<Step> steps = FXCollections
+            .observableArrayList(step -> new Observable[] { step.cellsProperty() });
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "timeline-thread");
         t.setDaemon(true);
@@ -128,6 +131,10 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
     // 1 onward - timelineFuture starts and sets 1, playheadAnimator begins
     private final AtomicInteger playheadStep = new AtomicInteger(0);
     private int tempo = 60;
+    private int stepsPerBeat = 4;
+    private double[] stepDurationsNanos;
+    private long nextTimelineDeadlineNanos;
+    private final Map<Integer, List<int[]>> noteOffSchedule = new HashMap<>();
     private boolean recordMode = false;
 
     // For composer visuals
@@ -135,7 +142,6 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
     private ScrollBar hBar;
     private VirtualFlow<ListCell<Step>> virtualFlow;
     private AnimationTimer playheadAnimator;
-    private double stepDurationNanos;
     private boolean scrollToPlayhead = false;
     private final IntegerProperty recordColumn = new SimpleIntegerProperty(0);
 
@@ -164,16 +170,18 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
         orchestraList.setText(sb.toString());
         instrumentLabel.setText("Instrument (0 - " + (MAX_INSTRUMENTS - 1) + " or " + InstrumentCellData.DRUM + ")");
 
-
         // Composer initialization
 
-        // Remove all default container styling that causes separators/gaps and add support for translucency
+        // Remove all default container styling that causes separators/gaps and add
+        // support for translucency
         noteHeaderColumn.setStyle("-fx-border-width: 0px");
-        sequencerGrid.setStyle("-fx-padding: 0; -fx-background-color: transparent; -fx-background-insets: 0; -fx-border-width: 0;");
+        sequencerGrid.setStyle(
+                "-fx-padding: 0; -fx-background-color: transparent; -fx-background-insets: 0; -fx-border-width: 0;");
 
         // Note header column initialization
         Label labelRC = new Label("Note/Step");
-        labelRC.setStyle("-fx-text-fill: white; -fx-padding: 3px; -fx-background-color: \"#333333\"; -fx-border-color: gray; -fx-border-width: 1px;");
+        labelRC.setStyle(
+                "-fx-text-fill: white; -fx-padding: 3px; -fx-background-color: \"#333333\"; -fx-border-color: gray; -fx-border-width: 1px;");
         labelRC.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(labelRC, Priority.ALWAYS);
         labelRC.setAlignment(Pos.CENTER);
@@ -186,15 +194,18 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
             index.getAndIncrement();
         });
 
-        // Sequencer grid initialization with special focus on avoiding creating nodes inside updateItem unless required
+        // Sequencer grid initialization with special focus on avoiding creating nodes
+        // inside updateItem unless required
         sequencerGrid.setSelectionModel(null);
         sequencerGrid.setItems(steps);
         sequencerGrid.setCellFactory(stepListView -> new ListCell<>() {
             private final VBox column = new VBox();
             private final Label stepLabel = new Label();
             {
-                // Remove all default cell styling that causes separators/gaps and add support for translucency
-                setStyle("-fx-padding: 0; -fx-background-color: transparent; -fx-background-insets: 0; -fx-border-width: 0;");
+                // Remove all default cell styling that causes separators/gaps and add support
+                // for translucency
+                setStyle(
+                        "-fx-padding: 0; -fx-background-color: transparent; -fx-background-insets: 0; -fx-border-width: 0;");
 
                 VBox.setVgrow(column, Priority.ALWAYS);
                 column.setMinWidth(STEP_WIDTH);
@@ -203,13 +214,15 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                 column.setSpacing(0);
                 column.setAlignment(Pos.TOP_CENTER);
 
-                stepLabel.setStyle("-fx-text-fill: white; -fx-padding: 3px; -fx-background-color: \"#333333\"; -fx-border-color: gray; -fx-border-width: 1px;");
+                stepLabel.setStyle(
+                        "-fx-text-fill: white; -fx-padding: 3px; -fx-background-color: \"#333333\"; -fx-border-color: gray; -fx-border-width: 1px;");
                 stepLabel.setMaxWidth(Double.MAX_VALUE);
                 HBox.setHgrow(stepLabel, Priority.ALWAYS);
                 stepLabel.setAlignment(Pos.CENTER);
                 stepLabel.setTextAlignment(TextAlignment.CENTER);
                 column.getChildren().add(stepLabel);
             }
+
             @Override
             protected void updateItem(Step step, boolean empty) {
                 super.updateItem(step, empty);
@@ -237,14 +250,17 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                 }
                 setGraphic(column);
             }
+
             private Label createCellLabel() {
                 Label cellLabel = new Label();
-                cellLabel.setStyle("-fx-text-fill: white; -fx-padding: 3px; -fx-border-color: gray; -fx-border-width: 1px;");
+                cellLabel.setStyle(
+                        "-fx-text-fill: white; -fx-padding: 3px; -fx-border-color: gray; -fx-border-width: 1px;");
                 cellLabel.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
                 cellLabel.setMinHeight(40);
                 VBox.setVgrow(cellLabel, Priority.ALWAYS);
                 HBox.setHgrow(cellLabel, Priority.ALWAYS);
-                cellLabel.setFont(Font.font(cellLabel.getFont().getFamily(), FontWeight.BOLD, cellLabel.getFont().getSize() + 2));
+                cellLabel.setFont(
+                        Font.font(cellLabel.getFont().getFamily(), FontWeight.BOLD, cellLabel.getFont().getSize() + 2));
                 cellLabel.setAlignment(Pos.CENTER);
                 cellLabel.setTextAlignment(TextAlignment.CENTER);
                 cellLabel.setOnMouseClicked(HomeController.this);
@@ -252,7 +268,8 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
             }
         });
 
-        // Initialize 16 steps with empty cells (which will be set as and when user wishes)
+        // Initialize 16 steps with empty cells (which will be set as and when user
+        // wishes)
         for (int i = 1; i <= 16; i++) {
             Step step = new Step(i);
             for (int j = 1; j <= DEFAULT_NOTES.length; j++) {
@@ -265,7 +282,9 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
         // Initial timeline future initialization with default tempo
         createTimeline();
 
-        // After UI is rendered, find the horizontal scrollbar and virtual flow for playhead scrolling and visibility logic, then attach to playhead overlay height
+        // After UI is rendered, find the horizontal scrollbar and virtual flow for
+        // playhead scrolling and visibility logic, then attach to playhead overlay
+        // height
         Platform.runLater(() -> {
             for (Node node : sequencerGrid.lookupAll(".scroll-bar")) {
                 if (node instanceof ScrollBar scrollBar && scrollBar.getOrientation() == Orientation.HORIZONTAL) {
@@ -279,26 +298,32 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                 return new Insets(0, 0, bottomPadding, 0);
             }, hBar.visibleProperty(), hBar.heightProperty()));
 
-            playheadOverlay.maxHeightProperty().bind(Bindings.createDoubleBinding(() -> hBar.isVisible() ? virtualFlow.getHeight() - hBar.getHeight() : virtualFlow.getHeight(), virtualFlow.heightProperty(), hBar.visibleProperty(), hBar.heightProperty()));
+            playheadOverlay.maxHeightProperty().bind(Bindings.createDoubleBinding(
+                    () -> hBar.isVisible() ? virtualFlow.getHeight() - hBar.getHeight() : virtualFlow.getHeight(),
+                    virtualFlow.heightProperty(), hBar.visibleProperty(), hBar.heightProperty()));
 
-            // Force VirtualFlow layout refresh on window maximize (VirtualFlow doesn't auto-refresh on instant size changes)
+            // Force VirtualFlow layout refresh on window maximize (VirtualFlow doesn't
+            // auto-refresh on instant size changes)
             Window window = sequencerGrid.getScene().getWindow();
             if (window instanceof javafx.stage.Stage stage) {
-                stage.maximizedProperty().addListener((obs, wasMaximized, isMaximized) ->
-                        Platform.runLater(() -> {
-                            if (virtualFlow != null) {
-                                virtualFlow.requestLayout();
-                            }
-                        }));
+                stage.maximizedProperty().addListener((obs, wasMaximized, isMaximized) -> Platform.runLater(() -> {
+                    if (virtualFlow != null) {
+                        virtualFlow.requestLayout();
+                    }
+                }));
             }
         });
 
-        // Record mode setup (set key listeners to TabPane as it is an event accepting node, and we need to consume its own switching function)
+        // Record mode setup (set key listeners to TabPane as it is an event accepting
+        // node, and we need to consume its own switching function)
         recordStepLabel.managedProperty().bind(recordStepLabel.visibleProperty());
-        recordStepLabel.textProperty().bind(Bindings.createStringBinding(() -> "Step: " + ((recordColumn.get() % steps.size()) + 1), recordColumn));
-        recordModeInstrumentChoiceBoxStackPane.managedProperty().bind(recordModeInstrumentChoiceBoxStackPane.visibleProperty());
+        recordStepLabel.textProperty().bind(
+                Bindings.createStringBinding(() -> "Step: " + ((recordColumn.get() % steps.size()) + 1), recordColumn));
+        recordModeInstrumentChoiceBoxStackPane.managedProperty()
+                .bind(recordModeInstrumentChoiceBoxStackPane.visibleProperty());
         recordModeInstrumentChoiceBox.getItems().addFirst("Drum Kit");
-        recordModeInstrumentChoiceBox.getItems().addAll(1, Arrays.stream(orchestra).map(Instrument::getName).map(String::trim).toList());
+        recordModeInstrumentChoiceBox.getItems().addAll(1,
+                Arrays.stream(orchestra).map(Instrument::getName).map(String::trim).toList());
         recordModeInstrumentChoiceBox.getSelectionModel().selectFirst();
         parentTabPane.addEventHandler(KeyEvent.KEY_PRESSED, event -> {
             if (recordMode) {
@@ -310,7 +335,8 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                     event.consume();
                 } else {
                     char c = event.getCode().getChar().charAt(0);
-                    if (event.isShiftDown() && Character.isDigit(c) && event.getCode() != KeyCode.DIGIT0 && event.getCode() != KeyCode.NUMPAD0) {
+                    if (event.isShiftDown() && Character.isDigit(c) && event.getCode() != KeyCode.DIGIT0
+                            && event.getCode() != KeyCode.NUMPAD0) {
                         int row = Integer.parseInt(String.valueOf(c)) - 1;
                         if (row >= 0 && row < noteHeaderColumn.getChildren().size() - 1) {
                             int col = recordColumn.get() % steps.size();
@@ -331,16 +357,19 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                     if (row >= 0 && row < noteHeaderColumn.getChildren().size() - 1) {
                         int col = recordColumn.get() % steps.size();
                         int instr = recordModeInstrumentChoiceBox.getSelectionModel().getSelectedIndex();
-                        instr = instr == 0 ? InstrumentCellData.DRUM : instr - 1; // Map "Drum Kit" to DRUM constant, else actual instrument index
+                        instr = instr == 0 ? InstrumentCellData.DRUM : instr - 1; // Map "Drum Kit" to DRUM constant,
+                                                                                  // else actual instrument index
                         InstrumentCellData cellData = steps.get(col).getCells().get(row);
-                        // If amongst the last few (upto 10) cells there be one whose duration would cover the step before current step (with same instrument),
+                        // If amongst the last few (upto 10) cells there be one whose duration would
+                        // cover the step before current step (with same instrument),
                         // add duration to that one instead of adding a new note
                         int lastFewCellsToCheck = Math.min(10, steps.size() - 1);
                         InstrumentCellData addDurationCell = null;
                         for (int i = 0; i < lastFewCellsToCheck; i++) {
                             int currentCheckColumn = (col - i + steps.size() - 1) % steps.size();
                             InstrumentCellData currentCell = steps.get(currentCheckColumn).getCells().get(row);
-                            if (currentCell.getInstrument() != instr) continue;
+                            if (currentCell.getInstrument() != instr)
+                                continue;
                             int currentCellDuration = currentCell.getDuration();
                             int currentCellEndColumn = (currentCheckColumn + currentCellDuration - 1) % steps.size();
                             if (currentCellEndColumn == (col - 1 + steps.size()) % steps.size()) {
@@ -365,7 +394,8 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
     @FXML
     private void playClicked() {
         try {
-            Thread.startVirtualThread(new Player(Integer.parseInt(instrument.getText()), Integer.parseInt(note.getText()), Double.parseDouble(duration.getText())));
+            Thread.startVirtualThread(new Player(Integer.parseInt(instrument.getText()),
+                    Integer.parseInt(note.getText()), Double.parseDouble(duration.getText())));
         } catch (NumberFormatException e) {
             new Alert(Alert.AlertType.ERROR, "Invalid input").showAndWait();
         }
@@ -380,8 +410,10 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                     final int x = i;
                     if (Integer.parseInt(note.getText()) >= 0 && Integer.parseInt(note.getText()) <= 127) {
                         Platform.runLater(() -> instrument.setText(String.valueOf(x)));
-                        Thread thread = Thread.startVirtualThread(new Player(x, Integer.parseInt(note.getText()), Double.parseDouble(duration.getText())));
-                        if (wait.isSelected()) thread.join();
+                        Thread thread = Thread.startVirtualThread(new Player(x, Integer.parseInt(note.getText()),
+                                Double.parseDouble(duration.getText())));
+                        if (wait.isSelected())
+                            thread.join();
                     } else {
                         Platform.runLater(() -> new Alert(Alert.AlertType.ERROR, "Invalid input").showAndWait());
                         break;
@@ -404,8 +436,10 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                     final int x = i;
                     if (Integer.parseInt(instrument.getText()) >= 0 && Integer.parseInt(instrument.getText()) <= 127) {
                         Platform.runLater(() -> note.setText(String.valueOf(x)));
-                        Thread thread = Thread.startVirtualThread(new Player(Integer.parseInt(instrument.getText()), x, Double.parseDouble(duration.getText())));
-                        if (wait.isSelected()) thread.join();
+                        Thread thread = Thread.startVirtualThread(new Player(Integer.parseInt(instrument.getText()), x,
+                                Double.parseDouble(duration.getText())));
+                        if (wait.isSelected())
+                            thread.join();
                     } else {
                         Platform.runLater(() -> new Alert(Alert.AlertType.ERROR, "Invalid input").showAndWait());
                         break;
@@ -430,8 +464,10 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                         final int y = j;
                         Platform.runLater(() -> note.setText(String.valueOf(x)));
                         Platform.runLater(() -> instrument.setText(String.valueOf(y)));
-                        Thread thread = Thread.startVirtualThread(new Player(y, x, Double.parseDouble(duration.getText())));
-                        if (wait.isSelected()) thread.join();
+                        Thread thread = Thread
+                                .startVirtualThread(new Player(y, x, Double.parseDouble(duration.getText())));
+                        if (wait.isSelected())
+                            thread.join();
                     }
                 }
             } catch (NumberFormatException | InterruptedException e) {
@@ -453,7 +489,8 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                     Platform.runLater(() -> note.setText(String.valueOf(x)));
                     Platform.runLater(() -> instrument.setText(String.valueOf(y)));
                     Thread thread = Thread.startVirtualThread(new Player(y, x, Double.parseDouble(duration.getText())));
-                    if (wait.isSelected()) thread.join();
+                    if (wait.isSelected())
+                        thread.join();
                 }
             } catch (NumberFormatException | InterruptedException e) {
                 Platform.runLater(() -> new Alert(Alert.AlertType.ERROR, "Invalid input").showAndWait());
@@ -479,9 +516,12 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
 
     @FXML
     private void resetTimelineClicked() {
-        // Instead of checking grid and turning notes off (also potentially missing past removed notes), we turn off all channels through Player
+        // Instead of checking grid and turning notes off (also potentially missing past
+        // removed notes), we turn off all channels through Player
         Player.playAllOff();
-        // We set it to 0, when timelineFuture starts it will set to 1 for the first step
+        noteOffSchedule.clear();
+        // We set it to 0, when timelineFuture starts it will set to 1 for the first
+        // step
         playheadStep.set(0);
         if (isPaused.get()) {
             stopPlayhead();
@@ -491,7 +531,8 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
     @FXML
     private void scrollToPlayheadClicked() {
         scrollToPlayhead = !scrollToPlayhead;
-        scrollToPlayheadButton.getGraphic().getStyleClass().set(1, scrollToPlayhead ? "negative-toolbar-button" : "general-toolbar-button");
+        scrollToPlayheadButton.getGraphic().getStyleClass().set(1,
+                scrollToPlayhead ? "negative-toolbar-button" : "general-toolbar-button");
     }
 
     @FXML
@@ -525,6 +566,7 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
         });
         dialog.showAndWait().ifPresent(changed -> {
             if (changed) {
+                stepDurationsNanos = null;
                 createTimeline();
             }
         });
@@ -551,7 +593,8 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
     @FXML
     public void addRowClicked() {
         int newRow = noteHeaderColumn.getChildren().size();
-        NoteHeaderCell noteHeaderCell = new NoteHeaderCell(this, DEFAULT_NOTES[(newRow - 1) % DEFAULT_NOTES.length], newRow, 0);
+        NoteHeaderCell noteHeaderCell = new NoteHeaderCell(this, DEFAULT_NOTES[(newRow - 1) % DEFAULT_NOTES.length],
+                newRow, 0);
         noteHeaderColumn.getChildren().add(newRow, noteHeaderCell);
         for (int i = 0; i < steps.size(); i++) {
             InstrumentCellData instrumentCellData = new InstrumentCellData(newRow, i + 1);
@@ -563,7 +606,8 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
     public void removeRowClicked() {
         if (noteHeaderColumn.getChildren().size() > 2) {
             noteHeaderColumn.getChildren().removeIf(node -> {
-                if (!(node instanceof NoteHeaderCell noteHeaderCell)) return false;
+                if (!(node instanceof NoteHeaderCell noteHeaderCell))
+                    return false;
                 return noteHeaderCell.getRow() == noteHeaderColumn.getChildren().size() - 1;
             });
             for (int i = 1; i <= steps.size(); i++) {
@@ -576,7 +620,8 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
     public void recordModeClicked() {
         recordMode = !recordMode;
         recordColumn.set(0);
-        recordModeButton.getGraphic().getStyleClass().set(1, recordMode ? "negative-toolbar-button" : "general-toolbar-button");
+        recordModeButton.getGraphic().getStyleClass().set(1,
+                recordMode ? "negative-toolbar-button" : "general-toolbar-button");
         recordStepLabel.setVisible(recordMode);
         recordModeInstrumentChoiceBoxStackPane.setVisible(recordMode);
         lockComposerControlsExceptRecord(recordMode);
@@ -623,7 +668,8 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
     }
 
     private double getPlayheadX(double currentStepDouble, int stepIndex) {
-        if (virtualFlow == null) return -1;
+        if (virtualFlow == null)
+            return -1;
         Step firstVisibleStep = virtualFlow.getFirstVisibleCell().getItem();
         Step lastVisibleStep = virtualFlow.getLastVisibleCell().getItem();
         // stepIndex is now 1-based (1 to steps.size())
@@ -633,13 +679,14 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
         if (scrollToPlayhead && hBar.getValue() != 1.0 && hBar.isVisible()) {
             return 0;
         }
-        // currentStepDouble is 1-based, subtract 1 to get 0-based position for pixel calculation
+        // currentStepDouble is 1-based, subtract 1 to get 0-based position for pixel
+        // calculation
         return ((currentStepDouble - 1) - (firstVisibleStep.getIndex() - 1)) * STEP_WIDTH;
     }
 
     private void startPlayhead() {
         playheadOverlay.setVisible(true);
-        stepDurationNanos = (60.0 / tempo / 4) * 1_000_000_000;
+        nextTimelineDeadlineNanos = System.nanoTime();
         long playheadStartTime = System.nanoTime();
         if (playheadAnimator != null) {
             playheadAnimator.stop();
@@ -653,7 +700,8 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
             public void handle(long now) {
                 double currentStepDouble;
                 int col = playheadStep.get();
-                // Wait (also hide playhead and reset scrolling) till timelineFuture starts and sets 1 for the first time
+                // Wait (also hide playhead and reset scrolling) till timelineFuture starts and
+                // sets 1 for the first time
                 if (col == 0) {
                     playheadOverlay.setVisible(false);
                     playheadOverlay.setTranslateX(0);
@@ -669,18 +717,25 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                     lastCol = col;
                 }
                 long elapsed = now - stepStartTime;
-                double fraction = Math.min(elapsed / stepDurationNanos, 1.0);
+                double stepDuration = getStepDurationNanos(col);
+                double fraction = stepDuration > 0 ? Math.min(elapsed / stepDuration, 1.0) : 1.0;
                 currentStepDouble = col + fraction;
-                // Even though playback goes till steps size, playhead animator has to go fractionally above it till last step completion
-                // And rather than resetting local currentStepDouble, we just wait till main playheadStep gets updated by timelineFuture
-                if (currentStepDouble > steps.size() + 1) return;
+                // Even though playback goes till steps size, playhead animator has to go
+                // fractionally above it till last step completion
+                // And rather than resetting local currentStepDouble, we just wait till main
+                // playheadStep gets updated by timelineFuture
+                if (currentStepDouble > steps.size() + 1)
+                    return;
                 double toSetX = getPlayheadX(currentStepDouble, col);
                 playheadOverlay.setVisible(toSetX != -1);
                 playheadOverlay.setTranslateX(toSetX);
                 if (scrollToPlayhead) {
-                    if (hBar == null) return;
-                    // currentStepDouble is now 1-based, so subtract 1 to get 0-based position for scroll calculation
-                    hBar.setValue(Math.clamp(((currentStepDouble - 1) * STEP_WIDTH) / (steps.size() * STEP_WIDTH - sequencerGrid.getWidth()), 0.0, 1.0));
+                    if (hBar == null)
+                        return;
+                    // currentStepDouble is now 1-based, so subtract 1 to get 0-based position for
+                    // scroll calculation
+                    hBar.setValue(Math.clamp(((currentStepDouble - 1) * STEP_WIDTH)
+                            / (steps.size() * STEP_WIDTH - sequencerGrid.getWidth()), 0.0, 1.0));
                 }
             }
         };
@@ -697,6 +752,7 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
 
     private void resumePlayhead() {
         if (playheadAnimator != null) {
+            nextTimelineDeadlineNanos = System.nanoTime();
             playheadAnimator.start();
             isPaused.set(false);
         }
@@ -711,68 +767,297 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
         playheadOverlay.setVisible(false);
     }
 
-    private void createTimeline() {
-        pauseCompositionClicked();
-        long periodNanos = TimeUnit.SECONDS.toNanos(60) / tempo / 4;
-        if (timelineFuture != null && !timelineFuture.isDone()) {
-            timelineFuture.cancel(false);
+    private double getStepDurationNanos(int stepIndex) {
+        if (stepDurationsNanos != null && stepIndex >= 1 && stepIndex <= stepDurationsNanos.length) {
+            return stepDurationsNanos[stepIndex - 1];
         }
-        timelineFuture = scheduler.scheduleAtFixedRate(() -> {
-            if (isPaused.get()) return;
+        return (60.0 / tempo / stepsPerBeat) * 1_000_000_000;
+    }
 
-            // P.S. - This approach (and waiting of playheadAnimator) was needed because it is found that timelineFuture starts with a significant delay
-            // P.S. - The 1-based playheadStep also helps with proper pixel calculation for scrolling and playhead, while keeping 0 free for waiting stage
-            // When timelineFuture starts, it sets playheadStep to 1 for the first step, and then playheadAnimator starts
-            // For subsequent steps, playheadStep remains as it is for the entire step duration due to set-and-use logic
-            playheadStep.set(playheadStep.get() + 1);
-            if (playheadStep.get() > steps.size()) {
-                playheadStep.set(1);
-            }
+    private double[] buildStepDurations(TreeMap<Integer, Integer> tempoEvents, int ticksPerStep, int totalSteps,
+            int resolution) {
+        if (tempoEvents == null || tempoEvents.isEmpty())
+            return null;
+        double[] durations = new double[totalSteps];
+        int currentUs = 500000;
+        for (int s = 0; s < totalSteps; s++) {
+            long stepTick = (long) s * ticksPerStep;
+            Map.Entry<Integer, Integer> entry = stepTick <= Integer.MAX_VALUE ? tempoEvents.floorEntry((int) stepTick)
+                    : null;
+            if (entry != null)
+                currentUs = entry.getValue();
+            durations[s] = currentUs * 1000.0 * ticksPerStep / resolution;
+        }
+        return durations;
+    }
 
-            int currentStep = playheadStep.get();
+    private record NoteEvent(long startTick, long endTick, int instrument, int note, int durationSteps, int velocity) {
+    }
 
-            for (int i = 1; i < noteHeaderColumn.getChildren().size(); i++) {
-                NoteHeaderCell noteHeaderCell = (NoteHeaderCell) noteHeaderColumn.getChildren().get(i);
-                if (noteHeaderCell == null) continue;
-                for (int s = 1; s <= steps.size(); s++) {
-                    InstrumentCellData cell = steps.get(s - 1).getCells().get(i - 1);
-                    if (cell != null) {
-                        int instr = cell.getInstrument();
-                        if (instr != InstrumentCellData.INACTIVE) {
-                            int dur = cell.getDuration();
-                            int endStep = ((s - 1 + dur) % steps.size()) + 1;
-                            if (endStep == currentStep) {
-                                Player.playNoteOff(instr, noteHeaderCell.getNote());
-                                Platform.runLater(noteHeaderCell::highlightOff);
+    private record ActiveNote(long tick, int velocity) {
+    }
+
+    private record PendingNoteOff(int instrument, int note, long startTick, int velocity) {
+    }
+
+    private record ParsedMidi(TreeMap<Integer, Integer> tempoEvents, TreeSet<Integer> allNotes,
+            List<NoteEvent> noteEvents, long maxTick) {
+    }
+
+    private ParsedMidi collectMidiEvents(Sequence sequence, int resolution) {
+        long ticksPerStep = Math.max(1, resolution / 16);
+        stepsPerBeat = Math.max(1, (int) (resolution / ticksPerStep));
+        TreeMap<Integer, Integer> tempoEvents = new TreeMap<>();
+        TreeSet<Integer> allNotes = new TreeSet<>();
+        int[] channelInstruments = new int[16];
+        int[] channelSustain = new int[16];
+        Map<Integer, Map<Integer, ActiveNote>> activeNotes = new HashMap<>();
+        Map<Integer, List<PendingNoteOff>> pendingNoteOffs = new HashMap<>();
+        List<NoteEvent> noteEvents = new ArrayList<>();
+        long lastTick = 0;
+
+        List<MidiEvent> timeline = new ArrayList<>();
+        for (Track track : sequence.getTracks()) {
+            for (int i = 0; i < track.size(); i++)
+                timeline.add(track.get(i));
+        }
+        timeline.sort(Comparator.comparingLong(MidiEvent::getTick));
+        for (MidiEvent event : timeline) {
+            MidiMessage message = event.getMessage();
+            long tick = event.getTick();
+            lastTick = Math.max(lastTick, tick);
+            if (message instanceof MetaMessage meta) {
+                if (meta.getType() == 0x51 && meta.getData().length == 3) {
+                    byte[] data = meta.getData();
+                    int midiTempo = ((data[0] & 0xFF) << 16) | ((data[1] & 0xFF) << 8) | (data[2] & 0xFF);
+                    tempoEvents.put((int) tick, midiTempo);
+                }
+            } else if (message instanceof ShortMessage sm) {
+                int channel = sm.getChannel();
+                int command = sm.getCommand();
+                int data1 = sm.getData1();
+                int data2 = sm.getData2();
+                if (command == ShortMessage.PROGRAM_CHANGE) {
+                    channelInstruments[channel] = data1;
+                } else if (command == ShortMessage.CONTROL_CHANGE && data1 == 64) {
+                    if (data2 >= 64) {
+                        channelSustain[channel] = Math.max(1, channelSustain[channel] + 1);
+                    } else {
+                        releaseSustain(channel, tick, ticksPerStep, noteEvents, pendingNoteOffs, channelSustain);
+                    }
+                } else if (command == ShortMessage.NOTE_ON && data2 > 0) {
+                    int instrument = (channel == 9) ? InstrumentCellData.DRUM : channelInstruments[channel];
+                    allNotes.add(data1);
+                    // A struck key re-articulates over any still-ringing or pedal-held instance
+                    // of that exact key on ANY channel (cross-track trills re-attack the same
+                    // note).
+                    for (Map.Entry<Integer, Map<Integer, ActiveNote>> channelEntry : new ArrayList<>(
+                            activeNotes.entrySet())) {
+                        int otherChannel = channelEntry.getKey();
+                        int otherInstrument = (otherChannel == 9) ? InstrumentCellData.DRUM
+                                : channelInstruments[otherChannel];
+                        if (otherInstrument != instrument)
+                            continue;
+                        ActiveNote prior = channelEntry.getValue().remove(data1);
+                        if (prior != null) {
+                            addNote(noteEvents, ticksPerStep, prior.tick(), tick, instrument, data1, prior.velocity());
+                        }
+                    }
+                    for (List<PendingNoteOff> pending : new ArrayList<>(pendingNoteOffs.values())) {
+                        if (pending == null)
+                            continue;
+                        for (int p = 0; p < pending.size(); p++) {
+                            PendingNoteOff pendingNoteOff = pending.get(p);
+                            if (pendingNoteOff.note() == data1 && pendingNoteOff.instrument() == instrument) {
+                                pending.remove(p);
+                                addNote(noteEvents, ticksPerStep, pendingNoteOff.startTick(), tick, instrument, data1,
+                                        pendingNoteOff.velocity());
+                                break;
+                            }
+                        }
+                    }
+                    activeNotes.computeIfAbsent(channel, k -> new HashMap<>()).put(data1, new ActiveNote(tick, data2));
+                } else if (command == ShortMessage.NOTE_OFF || (command == ShortMessage.NOTE_ON && data2 == 0)) {
+                    Map<Integer, ActiveNote> channelActive = activeNotes.get(channel);
+                    if (channelActive != null) {
+                        int instrument = (channel == 9) ? InstrumentCellData.DRUM : channelInstruments[channel];
+                        ActiveNote activeNote = channelActive.remove(data1);
+                        if (activeNote != null) {
+                            if (channelSustain[channel] > 0) {
+                                pendingNoteOffs.computeIfAbsent(channel, k -> new ArrayList<>()).add(new PendingNoteOff(
+                                        instrument, data1, activeNote.tick(), activeNote.velocity()));
+                            } else {
+                                addNote(noteEvents, ticksPerStep, activeNote.tick(), tick, instrument, data1,
+                                        activeNote.velocity());
                             }
                         }
                     }
                 }
             }
+        }
 
-            for (int i = 1; i < noteHeaderColumn.getChildren().size(); i++) {
-                NoteHeaderCell noteHeaderCell = (NoteHeaderCell) noteHeaderColumn.getChildren().get(i);
-                if (noteHeaderCell == null) continue;
-                InstrumentCellData currentCell = steps.get(currentStep - 1).getCells().get(i - 1);
-                if (currentCell != null) {
-                    int instr = currentCell.getInstrument();
-                    if (instr != InstrumentCellData.INACTIVE) {
-                        Player.playNoteOn(instr, noteHeaderCell.getNote());
+        // Flush notes still held by the sustain pedal (or never released) at the end of
+        // the file
+        for (Map.Entry<Integer, List<PendingNoteOff>> entry : new HashMap<>(pendingNoteOffs).entrySet()) {
+            if (entry.getValue() != null && !entry.getValue().isEmpty()) {
+                releaseSustain(entry.getKey(), lastTick, ticksPerStep, noteEvents, pendingNoteOffs, channelSustain);
+            }
+        }
+        for (Map.Entry<Integer, Map<Integer, ActiveNote>> channelEntry : new ArrayList<>(activeNotes.entrySet())) {
+            int channel = channelEntry.getKey();
+            int instrument = (channel == 9) ? InstrumentCellData.DRUM : channelInstruments[channel];
+            for (Map.Entry<Integer, ActiveNote> entry : new ArrayList<>(channelEntry.getValue().entrySet())) {
+                ActiveNote activeNote = entry.getValue();
+                addNote(noteEvents, ticksPerStep, activeNote.tick(), Math.max(lastTick, activeNote.tick() + 1),
+                        instrument, entry.getKey(), activeNote.velocity());
+            }
+        }
+
+        List<NoteEvent> merged = mergeNoteEvents(noteEvents, ticksPerStep);
+        long maxTick = merged.stream().mapToLong(NoteEvent::endTick).max().orElse(0);
+        return new ParsedMidi(tempoEvents, allNotes, merged, maxTick);
+    }
+
+    private void addNote(List<NoteEvent> noteEvents, long ticksPerStep, long startTick, long endTick, int instrument,
+            int note, int velocity) {
+        long durationTicks = Math.max(1, endTick - startTick);
+        int durationSteps = (int) Math.max(1, durationTicks / ticksPerStep);
+        noteEvents.add(new NoteEvent(startTick, endTick, instrument, note, durationSteps, velocity));
+    }
+
+    private void releaseSustain(int channel, long releaseTick, long ticksPerStep, List<NoteEvent> noteEvents,
+            Map<Integer, List<PendingNoteOff>> pendingNoteOffs, int[] channelSustain) {
+        List<PendingNoteOff> pending = pendingNoteOffs.remove(channel);
+        channelSustain[channel] = 0;
+        if (pending == null || pending.isEmpty())
+            return;
+        for (PendingNoteOff p : pending) {
+            addNote(noteEvents, ticksPerStep, p.startTick(), releaseTick, p.instrument(), p.note(), p.velocity());
+        }
+    }
+
+    private List<NoteEvent> mergeNoteEvents(List<NoteEvent> noteEvents, long ticksPerStep) {
+        Map<Integer, List<NoteEvent>> groups = new HashMap<>();
+        for (NoteEvent e : noteEvents)
+            groups.computeIfAbsent(e.note(), k -> new ArrayList<>()).add(e);
+        List<NoteEvent> merged = new ArrayList<>();
+        for (List<NoteEvent> group : groups.values()) {
+            group.sort(Comparator.comparingLong(NoteEvent::startTick).thenComparingLong(NoteEvent::endTick));
+            NoteEvent current = null;
+            for (NoteEvent e : group) {
+                if (current == null) {
+                    current = e;
+                } else if (e.instrument() == current.instrument() && e.startTick() < current.endTick()) {
+                    if (e.endTick() > current.endTick()) {
+                        long durationTicks = Math.max(1, e.endTick() - current.startTick());
+                        int durationSteps = (int) Math.max(1, durationTicks / ticksPerStep);
+                        current = new NoteEvent(current.startTick(), e.endTick(), current.instrument(), current.note(),
+                                durationSteps, current.velocity());
+                    }
+                } else {
+                    merged.add(current);
+                    current = e;
+                }
+            }
+            if (current != null)
+                merged.add(current);
+        }
+        merged.sort(Comparator.comparingLong(NoteEvent::startTick));
+        return merged;
+    }
+
+    private void createTimeline() {
+        pauseCompositionClicked();
+        nextTimelineDeadlineNanos = System.nanoTime();
+        scheduleTimelineStep(0);
+        resetTimelineClicked();
+    }
+
+    private void scheduleTimelineStep(long delayNanos) {
+        if (timelineFuture != null && !timelineFuture.isDone()) {
+            timelineFuture.cancel(false);
+        }
+        timelineFuture = scheduler.schedule(this::runTimelineStep, delayNanos, TimeUnit.NANOSECONDS);
+    }
+
+    private void runTimelineStep() {
+        if (isPaused.get()) {
+            scheduleTimelineStep(TimeUnit.MILLISECONDS.toNanos(10));
+            return;
+        }
+
+        // P.S. - The 1-based playheadStep helps with proper pixel calculation for
+        // scrolling and playhead,
+        // while keeping 0 free for the waiting stage before timelineFuture starts
+        playheadStep.set(playheadStep.get() + 1);
+        if (playheadStep.get() > steps.size()) {
+            playheadStep.set(1);
+        }
+
+        int currentStep = playheadStep.get();
+
+        // Note-off detection is schedule-based: every trigger registers its end step
+        // here once, so
+        // per-step work stays O(rows) instead of re-scanning the whole grid (rows x
+        // steps), which
+        // becomes astronomically slow on fine grids at high tempos (e.g. 800 BPM / 64th
+        // notes).
+        List<int[]> endingCells = noteOffSchedule.get(currentStep);
+        if (endingCells != null) {
+            noteOffSchedule.remove(currentStep);
+            for (int[] off : endingCells) {
+                int row = off[0];
+                int instruct = off[1];
+                if (row < 1 || row >= noteHeaderColumn.getChildren().size())
+                    continue;
+                NoteHeaderCell noteHeaderCell = (NoteHeaderCell) noteHeaderColumn.getChildren().get(row);
+                if (noteHeaderCell == null)
+                    continue;
+                Player.playNoteOff(instruct, noteHeaderCell.getNote());
+                Platform.runLater(noteHeaderCell::highlightOff);
+            }
+        }
+
+        for (int i = 1; i < noteHeaderColumn.getChildren().size(); i++) {
+            NoteHeaderCell noteHeaderCell = (NoteHeaderCell) noteHeaderColumn.getChildren().get(i);
+            if (noteHeaderCell == null)
+                continue;
+            InstrumentCellData currentCell = steps.get(currentStep - 1).getCells().get(i - 1);
+            if (currentCell != null) {
+                int instr = currentCell.getInstrument();
+                if (instr != InstrumentCellData.INACTIVE) {
+                    boolean started = Player.playNoteOn(instr, noteHeaderCell.getNote(), currentCell.getVelocity());
+                    if (started) {
                         Platform.runLater(noteHeaderCell::highlightOn);
+                        int endStep = ((currentStep - 1 + currentCell.getDuration()) % steps.size()) + 1;
+                        noteOffSchedule.computeIfAbsent(endStep, k -> new ArrayList<>())
+                                .add(new int[] { i, instr });
                     }
                 }
             }
-        }, 0, periodNanos, TimeUnit.NANOSECONDS);
-        resetTimelineClicked();
+        }
+
+        // Schedule next run against an absolute cumulative deadline (like
+        // scheduleAtFixedRate did) rather
+        // than a fresh delay after this run, so run-time of the note scans never shifts
+        // each step late.
+        // Otherwise the playhead (which glides on the animation clock) reaches the
+        // column end exactly
+        // on time and then sits frozen waiting for the late callback -> per-column
+        // stop-and-start.
+        nextTimelineDeadlineNanos += (long) getStepDurationNanos(currentStep);
+        scheduleTimelineStep(Math.max(nextTimelineDeadlineNanos - System.nanoTime(), 0));
     }
 
     @FXML
     private void importMidiClicked() {
         FileChooser fileChooser = new FileChooser();
         fileChooser.setTitle("Import MIDI File");
-        fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("MIDI Files (*.mid, *.midi)", "*.mid", "*.midi"));
+        fileChooser.getExtensionFilters()
+                .add(new FileChooser.ExtensionFilter("MIDI Files (*.mid, *.midi)", "*.mid", "*.midi"));
         File file = fileChooser.showOpenDialog(sequencerGrid.getScene().getWindow());
-        if (file == null) return;
+        if (file == null)
+            return;
 
         Dialog<Void> waitDialog = new Dialog<>();
         waitDialog.setTitle("Preparing Composition");
@@ -791,53 +1076,9 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                 // Decipher sequence tracks into note events
                 Sequence sequence = MidiSystem.getSequence(file);
                 int resolution = sequence.getResolution();
-                int midiTempo = 500000;
-                long ticksPerStep = resolution / 4;
-                TreeSet<Integer> allNotes = new TreeSet<>();
-                int[] channelInstruments = new int[16];
-                record NoteEvent(long startTick, int instrument, int note, int durationSteps) {
-                }
-                List<NoteEvent> noteEvents = new ArrayList<>();
-                Map<Integer, Map<Integer, Long>> activeNotes = new HashMap<>();
-                for (Track track : sequence.getTracks()) {
-                    for (int i = 0; i < track.size(); i++) {
-                        MidiEvent event = track.get(i);
-                        MidiMessage message = event.getMessage();
-                        if (message instanceof MetaMessage meta) {
-                            if (meta.getType() == 0x51 && meta.getData().length == 3) {
-                                byte[] data = meta.getData();
-                                midiTempo = ((data[0] & 0xFF) << 16) | ((data[1] & 0xFF) << 8) | (data[2] & 0xFF);
-                            }
-                        } else if (message instanceof ShortMessage sm) {
-                            int channel = sm.getChannel();
-                            int command = sm.getCommand();
-                            int noteValue = sm.getData1();
-                            int velocity = sm.getData2();
-                            if (command == ShortMessage.PROGRAM_CHANGE) {
-                                channelInstruments[channel] = sm.getData1();
-                            } else if (command == ShortMessage.NOTE_ON && velocity > 0) {
-                                long tick = event.getTick();
-                                int instrument = (channel == 9) ? InstrumentCellData.DRUM : channelInstruments[channel];
-                                allNotes.add(noteValue);
-                                activeNotes.computeIfAbsent(channel, k -> new HashMap<>()).put(noteValue, tick);
-                                activeNotes.get(channel).put(noteValue | (instrument << 16), tick);
-                            } else if (command == ShortMessage.NOTE_OFF || (command == ShortMessage.NOTE_ON && velocity == 0)) {
-                                long endTick = event.getTick();
-                                Map<Integer, Long> channelActive = activeNotes.get(channel);
-                                if (channelActive != null) {
-                                    int instrument = (channel == 9) ? InstrumentCellData.DRUM : channelInstruments[channel];
-                                    int key = noteValue | (instrument << 16);
-                                    Long startTick = channelActive.remove(key);
-                                    if (startTick != null) {
-                                        long durationTicks = endTick - startTick;
-                                        int durationSteps = (int) Math.max(1, durationTicks / ticksPerStep);
-                                        noteEvents.add(new NoteEvent(startTick, instrument, noteValue, durationSteps));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                ParsedMidi parsedMidi = collectMidiEvents(sequence, resolution);
+                long ticksPerStep = Math.max(1, resolution / stepsPerBeat);
+                List<NoteEvent> noteEvents = parsedMidi.noteEvents();
                 // Return if file was empty or invalid
                 if (noteEvents.isEmpty()) {
                     Platform.runLater(() -> {
@@ -847,29 +1088,64 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                     return;
                 }
                 // Load notes into main 2D list and durations into another 2D list
+                int midiTempo = parsedMidi.tempoEvents().isEmpty() ? 500000
+                        : parsedMidi.tempoEvents().lastEntry().getValue();
                 int bpm = (int) Math.round(60000000.0 / midiTempo);
-                long maxTick = noteEvents.stream().mapToLong(e -> e.startTick + (long) e.durationSteps * ticksPerStep).max().orElse(0);
+                long maxTick = parsedMidi.maxTick();
                 int totalSteps = (int) ((maxTick / ticksPerStep) + 1);
-                List<Integer> notes = new ArrayList<>(allNotes);
+                stepDurationsNanos = buildStepDurations(parsedMidi.tempoEvents(), (int) ticksPerStep, totalSteps,
+                        resolution);
+                Map<Integer, Map<Integer, Map<Integer, NoteEvent>>> eventsByNoteStepInstrument = new HashMap<>();
+                for (NoteEvent ne : noteEvents) {
+                    int step = (int) (ne.startTick / ticksPerStep);
+                    if (step >= totalSteps)
+                        step = totalSteps - 1;
+                    // Keep the latest onset when the same instrument repeats a pitch in one step.
+                    eventsByNoteStepInstrument.computeIfAbsent(ne.note(), k -> new HashMap<>())
+                            .computeIfAbsent(step, k -> new HashMap<>())
+                            .put(ne.instrument(), ne);
+                }
+                noteEvents.clear();
+                List<Integer> notes = new ArrayList<>();
+                Map<Integer, Integer> firstRowByNote = new HashMap<>();
+                // Add rows only for distinct instruments sharing a pitch and step.
+                for (int note : parsedMidi.allNotes()) {
+                    firstRowByNote.put(note, notes.size());
+                    Map<Integer, Map<Integer, NoteEvent>> stepEvents = eventsByNoteStepInstrument.get(note);
+                    int rowCount = stepEvents == null ? 1
+                            : stepEvents.values().stream().mapToInt(instruments -> instruments.size()).max()
+                                    .orElse(1);
+                    for (int row = 0; row < rowCount; row++)
+                        notes.add(note);
+                }
                 List<List<Integer>> grid = new ArrayList<>();
                 List<List<Integer>> durations = new ArrayList<>();
+                List<List<Integer>> velocities = new ArrayList<>();
                 for (int n = 0; n < notes.size(); n++) {
                     List<Integer> row = new ArrayList<>();
                     List<Integer> durRow = new ArrayList<>();
+                    List<Integer> velRow = new ArrayList<>();
                     for (int s = 0; s < totalSteps; s++) {
                         row.add(InstrumentCellData.INACTIVE);
                         durRow.add(1);
+                        velRow.add(100);
                     }
                     grid.add(row);
                     durations.add(durRow);
+                    velocities.add(velRow);
                 }
-                for (NoteEvent ne : noteEvents) {
-                    int step = (int) (ne.startTick / ticksPerStep);
-                    if (step >= totalSteps) step = totalSteps - 1;
-                    int rowIndex = notes.indexOf(ne.note);
-                    if (rowIndex >= 0 && step < totalSteps) {
-                        grid.get(rowIndex).set(step, ne.instrument);
-                        durations.get(rowIndex).set(step, ne.durationSteps);
+                for (Map.Entry<Integer, Map<Integer, Map<Integer, NoteEvent>>> noteEntry : eventsByNoteStepInstrument
+                        .entrySet()) {
+                    int firstRow = firstRowByNote.get(noteEntry.getKey());
+                    for (Map.Entry<Integer, Map<Integer, NoteEvent>> stepEntry : noteEntry.getValue().entrySet()) {
+                        int rowOffset = 0;
+                        int step = stepEntry.getKey();
+                        for (NoteEvent ne : stepEntry.getValue().values()) {
+                            int rowIndex = firstRow + rowOffset++;
+                            grid.get(rowIndex).set(step, ne.instrument);
+                            durations.get(rowIndex).set(step, ne.durationSteps);
+                            velocities.get(rowIndex).set(step, ne.velocity);
+                        }
                     }
                 }
                 // Set tempo to deciphered value
@@ -887,22 +1163,28 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                     Step step = new Step(c);
                     stepsToAdd[c - 1] = step;
                 }
-                // Put notes (instrument cells) into intermediate steps list with proper data (take note of row-by-row addition unlike column-by-column steps list due to row-based grids' (2D lists') data
+                // Put notes (instrument cells) into intermediate steps list with proper data
+                // (take note of row-by-row addition unlike column-by-column steps list due to
+                // row-based grids' (2D lists') data
                 for (int r = 0; r < grid.size(); r++) {
                     List<Integer> row = grid.get(r);
                     List<Integer> durRow = durations.get(r);
+                    List<Integer> velRow = velocities.get(r);
                     for (int c = 0; c < row.size(); c++) {
                         int instr = row.get(c);
                         int dur = durRow.get(c);
+                        int vel = velRow.get(c);
                         InstrumentCellData instrumentCellData = new InstrumentCellData(r + 1, c + 1);
                         if (instr != InstrumentCellData.INACTIVE) {
-                            instrumentCellData.setInstrumentAndDuration(instr, dur, orchestra);
+                            instrumentCellData.setInstrumentAndDurationAndVelocity(instr, dur, vel, orchestra);
                         }
                         stepsToAdd[c].getCells().add(r, instrumentCellData);
                     }
                 }
-                // Finally, we take all intermediate data and update UI on FX thread at once to avoid multiple refreshes and freezing
-                // Double Platform.runLater to avoid ghost image of dialog before processing finishes
+                // Finally, we take all intermediate data and update UI on FX thread at once to
+                // avoid multiple refreshes and freezing
+                // Double Platform.runLater to avoid ghost image of dialog before processing
+                // finishes
                 Platform.runLater(() -> Platform.runLater(() -> {
                     clearGrid();
                     noteHeaderColumn.getChildren().addAll(notesToAdd);
@@ -916,7 +1198,9 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                         createTimeline();
                     });
                     waitDialogWindow.hide();
-                    new Alert(Alert.AlertType.INFORMATION, "MIDI imported: " + notes.size() + " notes, " + totalSteps + " steps, " + bpm + " BPM").showAndWait();
+                    new Alert(Alert.AlertType.INFORMATION,
+                            "MIDI imported: " + notes.size() + " notes, " + totalSteps + " steps, " + bpm + " BPM")
+                            .showAndWait();
                 }));
             } catch (Exception e) {
                 Platform.runLater(() -> {
@@ -934,7 +1218,8 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
         fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("MIDI Files (*.mid)", "*.mid"));
         fileChooser.setInitialFileName("composition.mid");
         File file = fileChooser.showSaveDialog(sequencerGrid.getScene().getWindow());
-        if (file == null) return;
+        if (file == null)
+            return;
 
         Dialog<Void> waitDialog = new Dialog<>();
         waitDialog.setTitle("Exporting Composition");
@@ -952,10 +1237,10 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
             try {
                 // Load note events from sequencerGrid and put into sequence tracks
                 int resolution = 480;
-                int ticksPerStep = resolution / 4;
+                int ticksPerStep = Math.max(1, resolution / stepsPerBeat);
                 Sequence sequence = new Sequence(Sequence.PPQ, resolution);
                 int microsecondsPerBeat = 60000000 / tempo;
-                byte[] tempoData = new byte[]{
+                byte[] tempoData = new byte[] {
                         (byte) ((microsecondsPerBeat >> 16) & 0xFF),
                         (byte) ((microsecondsPerBeat >> 8) & 0xFF),
                         (byte) (microsecondsPerBeat & 0xFF)
@@ -963,11 +1248,13 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                 Map<Integer, Track> instrumentTracks = new HashMap<>();
                 for (int r = 1; r < noteHeaderColumn.getChildren().size(); r++) {
                     NoteHeaderCell noteHeaderCell = (NoteHeaderCell) noteHeaderColumn.getChildren().get(r);
-                    if (noteHeaderCell == null) continue;
+                    if (noteHeaderCell == null)
+                        continue;
                     int noteValue = noteHeaderCell.getNote();
                     for (int c = 0; c < steps.size(); c++) {
                         InstrumentCellData cell = steps.get(c).getCells().get(r - 1);
-                        if (cell == null || cell.getInstrument() == InstrumentCellData.INACTIVE) continue;
+                        if (cell == null || cell.getInstrument() == InstrumentCellData.INACTIVE)
+                            continue;
                         int instr = cell.getInstrument();
                         int dur = cell.getDuration();
                         boolean isDrum = (instr == InstrumentCellData.DRUM);
@@ -993,7 +1280,7 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                         long startTick = (long) c * ticksPerStep;
                         long endTick = startTick + (long) dur * ticksPerStep;
                         ShortMessage noteOn = new ShortMessage();
-                        noteOn.setMessage(ShortMessage.NOTE_ON, channel, noteValue, 100);
+                        noteOn.setMessage(ShortMessage.NOTE_ON, channel, noteValue, cell.getVelocity());
                         track.add(new MidiEvent(noteOn, startTick));
                         ShortMessage noteOff = new ShortMessage();
                         noteOff.setMessage(ShortMessage.NOTE_OFF, channel, noteValue, 0);
@@ -1009,7 +1296,8 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                     return;
                 }
                 MidiSystem.write(sequence, 1, file);
-                // Double Platform.runLater to avoid ghost image of dialog before processing finishes
+                // Double Platform.runLater to avoid ghost image of dialog before processing
+                // finishes
                 Platform.runLater(() -> Platform.runLater(() -> {
                     waitDialogWindow.hide();
                     new Alert(Alert.AlertType.INFORMATION, "MIDI exported successfully!").showAndWait();
@@ -1056,7 +1344,8 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
                     if (currentInstrument == InstrumentCellData.INACTIVE) {
                         ContextMenu instrumentMenu = new ContextMenu();
                         MenuItem drumItem = new MenuItem("Drum Kit");
-                        drumItem.setOnAction(event -> instrumentCellData.setInstrument(InstrumentCellData.DRUM, orchestra));
+                        drumItem.setOnAction(
+                                event -> instrumentCellData.setInstrument(InstrumentCellData.DRUM, orchestra));
                         instrumentMenu.getItems().add(drumItem);
                         for (int i = 0; i < MAX_INSTRUMENTS; i++) {
                             final int instr = i;
@@ -1074,8 +1363,10 @@ public class HomeController implements Initializable, EventHandler<MouseEvent> {
             }
         } else if (mouseEvent.getButton() == MouseButton.SECONDARY) {
             Node node = mouseEvent.getSource() instanceof Node ? (Node) mouseEvent.getSource() : null;
-            if (node instanceof NoteHeaderCell) return;
-            if (!(node instanceof Label instrumentCell)) return;
+            if (node instanceof NoteHeaderCell)
+                return;
+            if (!(node instanceof Label instrumentCell))
+                return;
             InstrumentCellData instrumentCellData = (InstrumentCellData) instrumentCell.getUserData();
             if (instrumentCellData.getInstrument() != InstrumentCellData.INACTIVE) {
                 ContextMenu durationMenu = new ContextMenu();
